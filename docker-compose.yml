@@ -1,0 +1,107 @@
+version: "3.8"
+
+services:
+  # MongoDB service
+  mongodb:
+    image: mongo:6.0
+    container_name: job_scraper_mongodb
+    restart: unless-stopped
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: admin
+      MONGO_INITDB_ROOT_PASSWORD: password
+      MONGO_INITDB_DATABASE: job_scraper
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongodb_data:/data/db
+      - ./mongo-init.js:/docker-entrypoint-initdb.d/mongo-init.js:ro
+    networks:
+      - job_scraper_network
+
+  # Job Scraper API service
+  job_scraper_api:
+    build: .
+    container_name: job_scraper_api
+    restart: unless-stopped
+    environment:
+      - MONGODB_URI=mongodb://admin:password@mongodb:27017/
+      - MONGODB_DATABASE=job_scraper
+      - API_HOST=0.0.0.0
+      - API_PORT=8000
+      - HEADLESS_MODE=true
+      - RATE_LIMIT_ENABLED=true
+      - REQUESTS_PER_SECOND=1
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./logs:/app/logs
+    depends_on:
+      - mongodb
+    networks:
+      - job_scraper_network
+    command:
+      [
+        "python",
+        "-m",
+        "uvicorn",
+        "job_scraper.api.main:app",
+        "--host",
+        "0.0.0.0",
+        "--port",
+        "8000",
+      ]
+
+  # Job Scraper CLI service (for running scraping jobs)
+  job_scraper_cli:
+    build: .
+    container_name: job_scraper_cli
+    restart: "no"
+    environment:
+      - MONGODB_URI=mongodb://admin:password@mongodb:27017/
+      - MONGODB_DATABASE=job_scraper
+      - HEADLESS_MODE=true
+      - RATE_LIMIT_ENABLED=true
+      - REQUESTS_PER_SECOND=1
+    volumes:
+      - ./logs:/app/logs
+    depends_on:
+      - mongodb
+    networks:
+      - job_scraper_network
+    command:
+      [
+        "python",
+        "-m",
+        "job_scraper.cli",
+        "scrape-dynamic",
+        "--source",
+        "all",
+        "--max-jobs",
+        "100",
+      ]
+
+  # MongoDB Express (optional - for database management)
+  mongo-express:
+    image: mongo-express:latest
+    container_name: job_scraper_mongo_express
+    restart: unless-stopped
+    environment:
+      ME_CONFIG_MONGODB_ADMINUSERNAME: admin
+      ME_CONFIG_MONGODB_ADMINPASSWORD: password
+      ME_CONFIG_MONGODB_URL: mongodb://admin:password@mongodb:27017/
+      ME_CONFIG_BASICAUTH_USERNAME: admin
+      ME_CONFIG_BASICAUTH_PASSWORD: password
+    ports:
+      - "8081:8081"
+    depends_on:
+      - mongodb
+    networks:
+      - job_scraper_network
+
+volumes:
+  mongodb_data:
+    driver: local
+
+networks:
+  job_scraper_network:
+    driver: bridge
